@@ -95,6 +95,26 @@ jobs:
       - name: Cleanup container
         if: always()
         run: docker rm -f taskflow-ci || true
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: taskflow-api:${{ github.sha }}
+          scanners: vuln
+          format: table
+          output: trivy-report.txt
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: false
+
+      - name: Upload Trivy security report
+        if: always() && hashFiles('trivy-report.txt') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-report
+          path: trivy-report.txt
+          retention-days: 14
+
       - name: Save Docker image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: docker save -o taskflow-image.tar taskflow-api:${GITHUB_SHA}
