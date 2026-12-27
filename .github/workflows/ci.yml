@@ -138,4 +138,4 @@ jobs:
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker tag taskflow-api:${GITHUB_SHA} "$IMAGE:${GITHUB_SHA}"
-          docker push "$IMAGE:${GITHUB_SHA}"
+                   docker push --platform linux/amd64 "$IMAGE:${GITHUB_SHA}"
