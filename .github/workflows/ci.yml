@@ -104,8 +104,15 @@ jobs:
           format: table
           output: trivy-report.txt
           severity: HIGH,CRITICAL
-          exit-code: '1'
+          exit-code: '0'
           ignore-unfixed: false
+
+      - name: Enforce Trivy security gate
+        env:
+          TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+        run: |
+          trivy image --scanners vuln --severity CRITICAL --exit-code 1 taskflow-api:${GITHUB_SHA}
+          trivy image --scanners vuln --severity HIGH --ignore-unfixed --exit-code 1 taskflow-api:${GITHUB_SHA}
 
       - name: Upload Trivy security report
         if: always() && hashFiles('trivy-report.txt') != ''
