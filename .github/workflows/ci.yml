@@ -95,3 +95,47 @@ jobs:
       - name: Cleanup container
         if: always()
         run: docker rm -f taskflow-ci || true
+      - name: Save Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save -o taskflow-image.tar taskflow-api:${GITHUB_SHA}
+
+      - name: Upload Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: taskflow-image
+          path: taskflow-image.tar
+          retention-days: 1
+
+  publish:
+    name: Publish Docker Image to GHCR
+    runs-on: ubuntu-latest
+    needs: docker-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download tested image
+        uses: actions/download-artifact@v7
+        with:
+          name: taskflow-image
+
+      - name: Load Docker image
+        run: docker load -i taskflow-image.tar
+
+      - name: Login to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Tag and publish image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag taskflow-api:${GITHUB_SHA} "$IMAGE:${GITHUB_SHA}"
+          docker push "$IMAGE:${GITHUB_SHA}"
