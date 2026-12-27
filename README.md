@@ -119,3 +119,31 @@ Résultats initiaux :
 - Formateur : Said WAHID
 - Année universitaire : 2026-2027
 - Type : Projet individuel
+## Démarrage avec Docker Compose
+
+Générer les variables d'environnement :
+
+```bash
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+```
+
+Construire et démarrer les services :
+
+```bash
+docker compose up -d --build
+```
+
+Vérifier les services :
+
+```bash
+docker compose ps
+```
+
+Arrêter les services sans supprimer les données :
+
+```bash
+docker compose down
+```
+
+Les données PostgreSQL sont conservées dans le volume
+persistant `postgres-data`.
