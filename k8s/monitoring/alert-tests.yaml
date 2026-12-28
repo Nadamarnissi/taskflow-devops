@@ -1,0 +1,45 @@
+rule_files:
+  - rules.json
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="staging",deployment="taskflow-api"}'
+        values: '0 0 0 0'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="staging",statefulset="postgres"}'
+        values: '0 0 0 0'
+      - series: 'kube_pod_container_status_restarts_total{namespace="staging",container="api"}'
+        values: '0 0 1 1'
+
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TaskFlowAPIDown
+        exp_alerts:
+          - exp_labels:
+              namespace: staging
+              deployment: taskflow-api
+              severity: critical
+            exp_annotations:
+              summary: TaskFlow API unavailable
+
+      - eval_time: 3m
+        alertname: TaskFlowDatabaseDown
+        exp_alerts:
+          - exp_labels:
+              namespace: staging
+              statefulset: postgres
+              severity: critical
+            exp_annotations:
+              summary: PostgreSQL unavailable
+
+      - eval_time: 3m
+        alertname: TaskFlowContainerRestarting
+        exp_alerts:
+          - exp_labels:
+              namespace: staging
+              container: api
+              severity: warning
+            exp_annotations:
+              summary: Container restarting

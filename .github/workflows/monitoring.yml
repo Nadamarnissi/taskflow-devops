@@ -39,7 +39,29 @@ jobs:
           kubectl -n monitoring rollout status deployment/monitoring-grafana --timeout=180s
           kubectl -n monitoring wait pod -l app.kubernetes.io/name=prometheus --for=condition=Ready --timeout=180s
           kubectl -n monitoring wait pod -l app.kubernetes.io/name=alertmanager --for=condition=Ready --timeout=180s
+      - name: Test Prometheus alerts
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          kubectl apply -f k8s/monitoring/alerts.yaml
 
+          kubectl -n monitoring get prometheusrule taskflow-alerts -o json |
+            python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"]))' \
+            > reports/rules.json
+
+          cp k8s/monitoring/alert-tests.yaml reports/
+
+          IMAGE=$(kubectl -n monitoring get pods \
+            -l app.kubernetes.io/name=prometheus \
+            -o jsonpath='{.items[0].spec.containers[?(@.name=="prometheus")].image}')
+
+          docker run --rm \
+            -v "$PWD/reports:/tests:ro" \
+            -w /tests \
+            --entrypoint /bin/promtool \
+            "$IMAGE" test rules alert-tests.yaml |
+            tee reports/alert-tests.log
+            
       - name: Collect diagnostics
         if: always()
         run: |
