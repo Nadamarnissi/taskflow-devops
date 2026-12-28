@@ -1,0 +1,56 @@
+name: Monitoring Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Create temporary Kubernetes cluster
+        run: |
+          kind create cluster \
+            --name taskflow-monitoring \
+            --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 \
+            --wait 180s
+
+      - name: Install monitoring stack
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo update
+          helm upgrade --install monitoring \
+            prometheus-community/kube-prometheus-stack \
+            --version "$(cat k8s/monitoring/chart-version.txt)" \
+            --namespace monitoring \
+            --create-namespace \
+            -f k8s/monitoring/values.yaml \
+            --wait --timeout 10m
+
+      - name: Validate monitoring components
+        run: |
+          kubectl -n monitoring rollout status deployment/monitoring-grafana --timeout=180s
+          kubectl -n monitoring wait pod -l app.kubernetes.io/name=prometheus --for=condition=Ready --timeout=180s
+          kubectl -n monitoring wait pod -l app.kubernetes.io/name=alertmanager --for=condition=Ready --timeout=180s
+
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          kubectl get pods -A -o wide > reports/pods.txt || true
+          kubectl get events -A > reports/events.txt || true
+          helm list -A > reports/helm.txt || true
+
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: monitoring-reports
+          path: reports/
