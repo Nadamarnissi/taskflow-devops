@@ -61,7 +61,48 @@ jobs:
             --entrypoint /bin/promtool \
             "$IMAGE" test rules alert-tests.yaml |
             tee reports/alert-tests.log
-            
+               - name: Install Loki and Alloy
+        run: |
+          helm repo add grafana-community https://grafana-community.github.io/helm-charts
+          helm repo add grafana https://grafana.github.io/helm-charts
+          helm repo update
+
+          helm upgrade --install loki grafana-community/loki \
+            --version "$(cat k8s/monitoring/loki-version.txt)" \
+            -n monitoring -f k8s/monitoring/loki-values.yaml \
+            --wait --timeout 10m
+
+          helm upgrade --install alloy grafana/alloy \
+            --version "$(cat k8s/monitoring/alloy-version.txt)" \
+            -n monitoring -f k8s/monitoring/alloy-values.yaml \
+            --wait --timeout 5m
+
+      - name: Validate centralized logging
+        run: |
+          mkdir -p reports
+          kubectl create namespace dev
+
+          kubectl -n dev run taskflow-log-probe \
+            --image=busybox:1.37 \
+            --restart=Never \
+            --command -- sh -c 'while true; do echo taskflow-loki-validation; sleep 5; done'
+
+          kubectl -n monitoring port-forward svc/loki-gateway 3100:80 > reports/loki-port-forward.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 10 -G \
+              http://localhost:3100/loki/api/v1/query_range \
+              --data-urlencode 'query={namespace="dev"} |= "taskflow-loki-validation"' \
+              > reports/loki-query.json &&
+              jq -e '.data.result | length > 0' reports/loki-query.json; then
+              echo "Loki log collection validated"
+              exit 0
+            fi
+            sleep 5
+          done
+
+          exit 1   
       - name: Collect diagnostics
         if: always()
         run: |
