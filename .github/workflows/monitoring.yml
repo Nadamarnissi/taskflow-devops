@@ -61,7 +61,7 @@ jobs:
             --entrypoint /bin/promtool \
             "$IMAGE" test rules alert-tests.yaml |
             tee reports/alert-tests.log
-               - name: Install Loki and Alloy
+      - name: Install Loki and Alloy
         run: |
           helm repo add grafana-community https://grafana-community.github.io/helm-charts
           helm repo add grafana https://grafana.github.io/helm-charts
