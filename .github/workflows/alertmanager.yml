@@ -1,0 +1,190 @@
+name: Alertmanager Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  alertmanager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Create Kubernetes cluster
+        run: |
+          kind create cluster \
+            --name taskflow-alertmanager \
+            --wait 180s
+
+      - name: Install monitoring with email notifications
+        env:
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          CONFIG=$(mktemp)
+          export CONFIG
+          trap 'rm -f "$CONFIG"' EXIT
+
+          python3 - <<'PY'
+          import os
+          import json
+
+          config = {
+              "alertmanager": {
+                  "config": {
+                      "global": {
+                          "resolve_timeout": "5m",
+                          "smtp_smarthost": "smtp.gmail.com:587",
+                          "smtp_from": os.environ["SMTP_USERNAME"],
+                          "smtp_auth_username": os.environ["SMTP_USERNAME"],
+                          "smtp_auth_password": os.environ["SMTP_PASSWORD"],
+                          "smtp_require_tls": True
+                      },
+                      "route": {
+                          "receiver": "email",
+                          "group_by": ["alertname"],
+                          "group_wait": "5s",
+                          "group_interval": "1m",
+                          "repeat_interval": "24h",
+                          "routes": []
+                      },
+                      "inhibit_rules": [],
+                      "receivers": [
+                          {
+                              "name": "email",
+                              "email_configs": [
+                                  {
+                                      "to": os.environ["SMTP_TO"],
+                                      "send_resolved": False
+                                  }
+                              ]
+                          }
+                      ]
+                  }
+              }
+          }
+
+          with open(os.environ["CONFIG"], "w") as file:
+              json.dump(config, file)
+          PY
+
+          helm repo add prometheus-community \
+            https://prometheus-community.github.io/helm-charts
+
+          helm repo update
+
+          helm upgrade --install monitoring \
+            prometheus-community/kube-prometheus-stack \
+            --version "$(cat k8s/monitoring/chart-version.txt)" \
+            --namespace monitoring \
+            --create-namespace \
+            -f k8s/monitoring/values.yaml \
+            -f "$CONFIG" \
+            --wait --timeout 10m
+
+      - name: Deploy TaskFlow alert rules
+        run: kubectl apply -f k8s/monitoring/alerts.yaml
+
+      - name: Simulate application failures
+        run: |
+          kubectl apply -f - <<'EOF'
+          apiVersion: monitoring.coreos.com/v1
+          kind: PrometheusRule
+          metadata:
+            name: taskflow-alert-simulation
+            namespace: monitoring
+            labels:
+              release: monitoring
+          spec:
+            groups:
+              - name: simulation
+                interval: 15s
+                rules:
+                  - record: kube_deployment_status_replicas_available
+                    expr: vector(0)
+                    labels:
+                      namespace: staging
+                      deployment: taskflow-api
+
+                  - record: kube_statefulset_status_replicas_ready
+                    expr: vector(0)
+                    labels:
+                      namespace: staging
+                      statefulset: postgres
+
+                  - record: kube_pod_container_status_restarts_total
+                    expr: vector(time())
+                    labels:
+                      namespace: staging
+                      container: api
+          EOF
+
+      - name: Verify email notifications
+        run: |
+          mkdir -p reports
+
+          kubectl -n monitoring port-forward \
+            pod/alertmanager-monitoring-kube-prometheus-alertmanager-0 \
+            9093:9093 > /tmp/alertmanager-forward.log 2>&1 &
+
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 36); do
+            if curl -fsS --max-time 5 \
+              http://localhost:9093/api/v2/alerts \
+              > reports/alerts.json && \
+              curl -fsS --max-time 5 \
+              http://localhost:9093/metrics > /tmp/am-metrics; then
+
+              grep '^alertmanager_notifications' \
+                /tmp/am-metrics > reports/notifications.txt || true
+
+              TOTAL=$(awk '/^alertmanager_notifications_total\{/ && /integration="email"/ {s+=$NF} END {print s+0}' /tmp/am-metrics)
+
+              FAILED=$(awk '/^alertmanager_notifications_failed_total\{/ && /integration="email"/ {s+=$NF} END {print s+0}' /tmp/am-metrics)
+
+              echo "Email attempts: $TOTAL, failures: $FAILED"
+
+              if jq -e '
+                [.[].labels.alertname] as $names |
+                (["TaskFlowAPIDown",
+                  "TaskFlowDatabaseDown",
+                  "TaskFlowContainerRestarting"] - $names)
+                | length == 0
+              ' reports/alerts.json \
+              && [ "$((TOTAL - FAILED))" -ge 3 ]; then
+                echo "All three alerts reached Alertmanager."
+                echo "Three successful email notifications."
+                exit 0
+              fi
+            fi
+
+            sleep 10
+          done
+
+          echo "Email notification validation failed."
+          exit 1
+
+      - name: Collect reports
+        if: always()
+        run: |
+          mkdir -p reports
+          kubectl get pods -A > reports/pods.txt || true
+          kubectl get prometheusrules -A > reports/rules.txt || true
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: alertmanager-reports
+          path: reports/
