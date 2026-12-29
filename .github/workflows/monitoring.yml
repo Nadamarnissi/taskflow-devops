@@ -103,6 +103,46 @@ jobs:
           done
 
           exit 1   
+                - name: Validate Grafana integration
+        run: |
+          mkdir -p reports
+
+          USERNAME=$(kubectl -n monitoring get secret monitoring-grafana \
+            -o jsonpath='{.data.admin-user}' | base64 -d)
+
+          PASSWORD=$(kubectl -n monitoring get secret monitoring-grafana \
+            -o jsonpath='{.data.admin-password}' | base64 -d)
+
+          echo "::add-mask::$PASSWORD"
+
+          kubectl -n monitoring port-forward \
+            svc/monitoring-grafana 3000:80 \
+            > /tmp/grafana-forward.log 2>&1 &
+
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 10 \
+              -u "$USERNAME:$PASSWORD" \
+              -G "http://localhost:3000/api/datasources/proxy/uid/taskflow-loki/loki/api/v1/query_range" \
+              --data-urlencode 'query={namespace="dev"} |= "taskflow-loki-validation"' \
+              > reports/grafana-loki-query.json && \
+              jq -e '.data.result | length > 0' \
+              reports/grafana-loki-query.json; then
+
+              curl -fsS -u "$USERNAME:$PASSWORD" \
+                "http://localhost:3000/api/search?type=dash-db" \
+                > reports/grafana-dashboards.json
+
+              echo "Grafana Loki integration validated"
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          exit 1
       - name: Collect diagnostics
         if: always()
         run: |
