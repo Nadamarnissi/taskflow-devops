@@ -103,7 +103,7 @@ jobs:
           done
 
           exit 1   
-                - name: Validate Grafana integration
+      - name: Validate Grafana integration
         run: |
           mkdir -p reports
 
