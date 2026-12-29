@@ -2,12 +2,14 @@
 
 [![TaskFlow CI](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/ci.yml/badge.svg)](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/ci.yml)
 [![Monitoring Validation](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/monitoring.yml/badge.svg)](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/monitoring.yml)
+[![HPA Validation](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/hpa.yml/badge.svg)](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/hpa.yml)
+[![Alertmanager Validation](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/alertmanager.yml/badge.svg)](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/alertmanager.yml)
 
 ## Présentation
 
 TaskFlow est une application de gestion de tâches développée dans le cadre du projet individuel DevOps de l'EMSI.
 
-L'objectif du projet est de mettre en place une chaîne DevSecOps complète, de l'intégration continue au déploiement, en passant par la sécurité, l'infrastructure déclarative et la supervision.
+L'objectif du projet est de mettre en place une chaîne DevSecOps complète, intégrant l'automatisation des tests, la conteneurisation, la sécurité, le déploiement continu, l'infrastructure déclarative et l'observabilité.
 
 ## Fonctionnalités
 
@@ -17,6 +19,92 @@ L'objectif du projet est de mettre en place une chaîne DevSecOps complète, de 
 - Documentation interactive Swagger.
 - Vérification de la disponibilité de l'API.
 - Tests automatisés et couverture du code.
+
+## Architecture DevSecOps
+
+```mermaid
+flowchart TB
+    DEV[Développeur] --> GIT[GitHub - branche main]
+
+    subgraph CI["Intégration continue - GitHub Actions"]
+        BUILD[Compilation et tests Pytest]
+        GITLEAKS[Gitleaks]
+        SONAR[SonarQube]
+        DOCKER[Docker Build]
+        TRIVY[Trivy]
+        PUBLISH[Publication de la version]
+
+        BUILD --> DOCKER
+        GITLEAKS --> DOCKER
+        DOCKER --> TRIVY
+        TRIVY --> PUBLISH
+        SONAR --> PUBLISH
+    end
+
+    GIT --> BUILD
+    GIT --> GITLEAKS
+    GIT --> SONAR
+
+    PUBLISH --> GHCR[GitHub Container Registry]
+    PUBLISH --> DEPLOY[Branche deploy]
+    DEPLOY --> ARGO[Argo CD - GitOps]
+
+    subgraph INFRA["Infrastructure as Code"]
+        TF[Terraform] --> ANSIBLE[Ansible]
+    end
+
+    TF --> K8S
+    ANSIBLE --> K8S
+
+    subgraph K8S["Kubernetes - Kind"]
+        TRAEFIK[Traefik / HTTPS]
+        STAGING[Staging]
+        PROD[Production cible]
+        DEVENV[Development]
+
+        subgraph APP["Composants applicatifs par environnement"]
+            API[FastAPI - TaskFlow]
+            DB[(PostgreSQL)]
+            PVC[(Volume persistant)]
+            HPA[Horizontal Pod Autoscaler]
+            METRICS[Metrics Server]
+
+            API --> DB
+            DB --> PVC
+            METRICS --> HPA
+            HPA --> API
+        end
+
+        TRAEFIK --> STAGING
+        TRAEFIK --> PROD
+        STAGING --> APP
+        PROD --> APP
+        DEVENV --> APP
+    end
+
+    ARGO -->|Synchronisation automatique| STAGING
+    ARGO -->|Synchronisation manuelle| PROD
+    GHCR -->|Image versionnée| API
+
+    subgraph OBS["Monitoring et observabilité"]
+        PROM[Prometheus]
+        GRAFANA[Grafana]
+        ALLOY[Grafana Alloy]
+        LOKI[Loki]
+        ALERT[Alertmanager]
+
+        PROM --> GRAFANA
+        PROM --> ALERT
+        ALLOY --> LOKI
+        LOKI --> GRAFANA
+    end
+
+    K8S -->|Métriques Kubernetes| PROM
+    K8S -->|Logs des pods| ALLOY
+    ALERT --> EMAIL[Notifications Gmail]
+```
+
+L'architecture représente les composants implémentés et l'organisation cible du projet. Les validations ont été réalisées sur des clusters Kubernetes Kind locaux et temporaires dans GitHub Actions. Le déploiement sur une infrastructure cloud permanente reste à réaliser.
 
 ## Stack technique
 
@@ -34,9 +122,12 @@ L'objectif du projet est de mettre en place une chaîne DevSecOps complète, de 
 | Infrastructure as Code | Terraform, Ansible |
 | Orchestration | Kubernetes, Kind |
 | GitOps | Argo CD, Kustomize |
+| Ingress Controller | Traefik |
 | Gestion des packages Kubernetes | Helm |
+| Autoscaling | HPA, Metrics Server |
 | Monitoring | Prometheus, Grafana, Alertmanager |
 | Logs | Loki, Grafana Alloy |
+| Notifications | SMTP, Gmail |
 | Sécurité | SonarQube, Trivy, Gitleaks |
 
 ## Installation du backend
@@ -174,7 +265,7 @@ Analyse statique du code source, mesure de la qualité et vérification du Quali
 
 Analyse des vulnérabilités présentes dans les images Docker.
 
-Le pipeline bloque notamment les vulnérabilités critiques et les vulnérabilités de sévérité élevée disposant d'un correctif.
+Le pipeline bloque les vulnérabilités critiques ainsi que les vulnérabilités de sévérité élevée disposant d'un correctif.
 
 ### Sécurité des conteneurs et de Kubernetes
 
@@ -182,8 +273,9 @@ Le pipeline bloque notamment les vulnérabilités critiques et les vulnérabilit
 - Gestion des secrets avec Kubernetes Secrets.
 - Isolation réseau avec Network Policies.
 - Contrôle des accès avec RBAC.
-- Communication HTTPS.
+- Communication HTTPS via Traefik.
 - Séparation des environnements.
+- Gestion des identifiants SMTP avec GitHub Secrets.
 
 ## Kubernetes
 
@@ -192,7 +284,6 @@ L'application dispose de manifests Kubernetes permettant la gestion des composan
 - Deployments.
 - Services.
 - StatefulSets.
-- ConfigMaps.
 - Secrets.
 - PersistentVolumeClaims.
 - Ingress.
@@ -213,7 +304,52 @@ Trois environnements sont définis :
 
 Les environnements sont gérés avec Kubernetes et Kustomize.
 
-L'infrastructure Kubernetes a été expérimentée avec Kind. La validation complète de tous les environnements et de l'autoscaling sous charge reste à terminer.
+### Persistance des données
+
+PostgreSQL est déployé sous forme de StatefulSet.
+
+Les données sont stockées dans des volumes persistants Kubernetes, indépendamment du cycle de vie des pods.
+
+### Haute disponibilité et santé des services
+
+Les probes Kubernetes permettent de vérifier la disponibilité de l'application et de redémarrer les conteneurs lorsque nécessaire.
+
+### Horizontal Pod Autoscaler
+
+Le HPA adapte automatiquement le nombre de réplicas de l'API en fonction de l'utilisation CPU.
+
+| Paramètre | Valeur |
+|---|---|
+| Réplicas minimum | 1 |
+| Réplicas maximum | 3 |
+| Seuil CPU | 60 % de la ressource demandée |
+| Source des métriques | Metrics Server |
+
+Le manifeste est défini dans :
+
+`k8s/hpa.yaml`
+
+### Validation de l'autoscaling
+
+Le workflow `.github/workflows/hpa.yml` crée un cluster Kubernetes temporaire, déploie PostgreSQL et l'application, installe Metrics Server et génère une charge HTTP.
+
+Résultats du workflow HPA Validation #1 :
+
+| Indicateur | Résultat |
+|---|---|
+| Statut | Success |
+| Durée | 2 min 46 s |
+| Nombre initial de réplicas | 1 |
+| Utilisation CPU mesurée | 501 % de la ressource demandée |
+| Seuil CPU | 60 % |
+| Nombre final de réplicas opérationnels | 3 |
+| Événement Kubernetes | SuccessfulRescale |
+
+L'augmentation automatique du nombre de réplicas a été validée.
+
+Les rapports sont disponibles dans l'artifact `hpa-reports`.
+
+[Consulter les validations HPA](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/hpa.yml)
 
 ## GitOps avec Argo CD
 
@@ -223,11 +359,21 @@ Le pipeline CI/CD publie une nouvelle image Docker dans GHCR après validation d
 
 La référence de l'image est ensuite mise à jour automatiquement dans la branche `deploy`.
 
-Argo CD permet de synchroniser les ressources Kubernetes avec l'état déclaré dans Git. La synchronisation de l'environnement staging a été validée.
+### Stratégie de déploiement
+
+- Synchronisation automatique de l'environnement staging.
+- Synchronisation manuelle de l'environnement prod.
+- Traçabilité des versions par SHA de commit.
+- Correction automatique des dérives sur staging avec Self-Heal.
+- Compatibilité avec le HPA grâce à la gestion des différences du nombre de réplicas.
+
+La synchronisation GitOps de staging a été validée.
 
 ### Rollback
 
 Le versionnement des manifests et des images Docker permet de revenir à une version antérieure de l'application en cas de problème.
+
+La mesure du délai de rollback et la validation finale de tous les environnements restent à documenter.
 
 ## Infrastructure as Code
 
@@ -242,13 +388,33 @@ L'infrastructure expérimentée comprend :
 - Le stockage de l'état dans Kubernetes.
 - Le verrouillage de l'état.
 
+Les fichiers Terraform sont disponibles dans :
+
+`infra/terraform/`
+
 ### Ansible
 
 Ansible automatise la configuration de l'infrastructure.
 
-Les playbooks permettent de préparer les composants nécessaires à l'environnement Kubernetes.
+Le playbook permet notamment :
 
-Le playbook a été exécuté jusqu'à la phase Metrics Server. La validation complète de Metrics Server et du HPA reste à terminer.
+- La création des namespaces.
+- La configuration des Network Policies et RBAC.
+- La génération et la gestion des secrets.
+- Le déploiement de PostgreSQL.
+- L'installation de Traefik.
+- L'installation d'Argo CD.
+- La configuration HTTPS.
+- L'installation de Metrics Server.
+- La configuration du HPA.
+
+Le playbook est disponible dans :
+
+`infra/ansible/bootstrap.yaml`
+
+L'exécution initiale d'Ansible a atteint la phase Metrics Server. L'autoscaling a ensuite été validé séparément dans GitHub Actions.
+
+La recréation complète de l'infrastructure en une seule commande reste à valider de bout en bout.
 
 Aucun déploiement sur un fournisseur cloud public n'a encore été validé.
 
@@ -260,18 +426,32 @@ La stack de supervision repose sur les composants suivants :
 |---|---|
 | Prometheus | Collecte et interrogation des métriques |
 | Grafana | Visualisation des métriques et des logs |
-| Alertmanager | Gestion des alertes |
+| Alertmanager | Gestion et envoi des alertes |
 | Loki | Stockage et interrogation des logs |
 | Grafana Alloy | Collecte des logs Kubernetes |
+| Node Exporter | Métriques des nœuds |
+| Kube State Metrics | Métriques des ressources Kubernetes |
 | Helm | Installation des composants de supervision |
 
 ### Monitoring avec Prometheus
 
-Prometheus permet de collecter les métriques du cluster Kubernetes grâce notamment à kube-state-metrics et Node Exporter.
+Prometheus permet de collecter les métriques du cluster Kubernetes, notamment les métriques CPU, mémoire et disponibilité des ressources.
 
 ### Visualisation avec Grafana
 
 Grafana permet de centraliser la visualisation des métriques et des logs à partir des sources de données Prometheus et Loki.
+
+La validation automatisée a confirmé la présence de 26 tableaux de bord, notamment :
+
+- Kubernetes API Server.
+- Kubernetes Compute Resources.
+- Kubernetes Networking.
+- Kubernetes Pods.
+- Kubernetes Workloads.
+- Kubernetes Persistent Volumes.
+- Node Exporter.
+- Prometheus Overview.
+- Alertmanager Overview.
 
 ### Alertes personnalisées
 
@@ -287,25 +467,69 @@ Les règles d'alerte sont définies dans :
 
 Les trois règles ont été testées automatiquement avec promtool à partir de métriques simulées.
 
-### Centralisation des logs
+## Notifications Alertmanager
+
+Alertmanager permet de transmettre les alertes Prometheus par e-mail via Gmail SMTP.
+
+### Gestion sécurisée des identifiants
+
+Les identifiants SMTP sont stockés dans GitHub Secrets :
+
+- `SMTP_USERNAME`
+- `SMTP_PASSWORD`
+- `SMTP_TO`
+
+Aucun mot de passe SMTP n'est enregistré dans le code source.
+
+La connexion SMTP utilise le port 587 avec STARTTLS.
+
+### Validation des notifications
+
+Le workflow `.github/workflows/alertmanager.yml` installe la stack de monitoring et génère des métriques simulant les trois incidents.
+
+Résultats du workflow Alertmanager Validation #1 :
+
+| Vérification | Résultat |
+|---|---|
+| Statut du workflow | Success |
+| Durée | 3 min 54 s |
+| TaskFlowAPIDown | Active |
+| TaskFlowDatabaseDown | Active |
+| TaskFlowContainerRestarting | Active |
+| Notifications e-mail envoyées | 3 |
+| Échecs d'envoi | 0 |
+
+Les trois alertes ont été reçues par Alertmanager et les trois notifications SMTP ont été envoyées avec succès.
+
+Les rapports sont disponibles dans l'artifact `alertmanager-reports`.
+
+[Consulter les validations Alertmanager](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/alertmanager.yml)
+
+## Centralisation des logs
 
 Grafana Alloy collecte les logs des pods Kubernetes et les transmet à Loki.
 
-Loki permet de stocker et d'interroger les logs collectés. La source de données Loki est également configurée dans Grafana.
+Loki permet de stocker et d'interroger les logs collectés.
 
-La validation automatisée repose sur un pod de test générant le message suivant :
+La source de données Loki est configurée dans Grafana avec l'identifiant `taskflow-loki`.
+
+### Validation de la collecte
+
+Un pod de test génère régulièrement le message :
 
 ```text
 taskflow-loki-validation
 ```
 
-La requête suivante permet de rechercher ce message dans Loki :
+La requête LogQL utilisée pour rechercher ce message est :
 
 ```logql
 {namespace="dev"} |= "taskflow-loki-validation"
 ```
 
-La collecte et l'interrogation de ce log de test ont été validées avec succès.
+La collecte du log a été validée directement via Loki, puis via l'API Grafana.
+
+Trois entrées de logs ont été récupérées depuis Grafana lors du scénario de validation.
 
 ## Validation automatisée du monitoring
 
@@ -318,26 +542,27 @@ Le workflow `.github/workflows/monitoring.yml` automatise :
 5. L'installation de Loki et Grafana Alloy.
 6. La génération d'un log de test.
 7. La vérification de la collecte des logs.
-8. La génération des rapports de validation.
+8. La vérification de l'intégration Loki dans Grafana via son API.
+9. La récupération de la liste des tableaux de bord Grafana.
+10. La génération des rapports de validation.
 
-### Résultats du workflow Monitoring Validation #6
+### Résultats du workflow Monitoring Validation #9
 
 | Vérification | Résultat |
 |---|---|
 | Statut du workflow | Success |
-| Durée totale | 3 min 24 s |
+| Durée totale | 3 min 54 s |
 | Prometheus | Running |
 | Grafana | Running |
 | Alertmanager | Running |
 | Loki | Running |
 | Grafana Alloy | Running |
-| TaskFlowAPIDown | Test réussi |
-| TaskFlowDatabaseDown | Test réussi |
-| TaskFlowContainerRestarting | Test réussi |
+| Tests des trois règles d'alerte | Réussis |
 | Collecte du log de test | Validée |
 | Interrogation de Loki | Validée |
-
-Tous les pods du cluster de validation étaient opérationnels et sans redémarrage au moment de la collecte des diagnostics.
+| Intégration Loki dans Grafana | Validée via API |
+| Tableaux de bord Grafana | 26 |
+| Entrées de logs récupérées via Grafana | 3 |
 
 ### Rapports de validation
 
@@ -353,19 +578,112 @@ L'artifact `monitoring-reports` contient :
 | helm.txt | Liste des installations Helm |
 | loki-query.json | Résultat de la requête Loki |
 | loki-port-forward.log | Journal de connexion à Loki |
+| grafana-loki-query.json | Résultat de la requête Loki via Grafana |
+| grafana-dashboards.json | Liste des tableaux de bord Grafana |
 
-[Consulter le workflow Monitoring Validation #6](https://github.com/Nadamarnissi/taskflow-devops/actions/runs/52396821984)
+[Consulter les validations Monitoring](https://github.com/Nadamarnissi/taskflow-devops/actions/workflows/monitoring.yml)
+
+## Synthèse des validations
+
+| Domaine | Résultat |
+|---|---|
+| Tests unitaires | 10 tests réussis |
+| Couverture initiale | 98 % |
+| CI/CD | Validé |
+| Docker | Validé |
+| Gitleaks | Intégré |
+| SonarQube | Intégré |
+| Trivy | Intégré |
+| GHCR | Validé |
+| Kubernetes | Validé sur Kind |
+| Argo CD | Staging synchronisé |
+| Terraform | Provisionnement Kind validé |
+| Ansible | Exécution initiale réalisée |
+| Autoscaling HPA | Passage de 1 à 3 réplicas validé |
+| Prometheus | Validé |
+| Grafana | Intégration validée via API |
+| Loki | Collecte de logs de test validée |
+| Grafana Alloy | Validé |
+| Alertmanager | 3 alertes actives |
+| Notifications SMTP | 3 envois réussis, 0 échec |
+
+### Workflows de validation
+
+| Workflow | Durée | Statut |
+|---|---|---|
+| HPA Validation #1 | 2 min 46 s | Success |
+| Alertmanager Validation #1 | 3 min 54 s | Success |
+| Monitoring Validation #9 | 3 min 54 s | Success |
+
+## Structure du projet
+
+```text
+taskflow-devops/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml
+│       ├── monitoring.yml
+│       ├── hpa.yml
+│       └── alertmanager.yml
+├── app/
+├── tests/
+├── gitops/
+│   └── argocd.yaml
+├── infra/
+│   ├── ansible/
+│   │   └── bootstrap.yaml
+│   ├── terraform/
+│   └── bootstrap.sh
+├── k8s/
+│   ├── monitoring/
+│   │   ├── alerts.yaml
+│   │   ├── alert-tests.yaml
+│   │   ├── values.yaml
+│   │   ├── loki-values.yaml
+│   │   └── alloy-values.yaml
+│   ├── api.yaml
+│   ├── postgres.yaml
+│   ├── hpa.yaml
+│   ├── ingress-staging.yaml
+│   ├── ingress-prod.yaml
+│   ├── namespaces.yaml
+│   ├── network-policy.yaml
+│   ├── rbac.yaml
+│   └── kustomization.yaml
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+└── README.md
+```
+
+## Reproduire les validations
+
+Depuis l'onglet Actions du dépôt GitHub, les workflows suivants peuvent être exécutés manuellement :
+
+- HPA Validation.
+- Alertmanager Validation.
+- Monitoring Validation.
+
+Chaque workflow crée son propre environnement Kubernetes temporaire et génère des artifacts contenant les preuves de validation.
+
+Le workflow Alertmanager nécessite la configuration préalable des trois GitHub Secrets SMTP.
+
+Docker Desktop n'est pas nécessaire pour exécuter ces validations sur GitHub Actions.
 
 ## Limites et perspectives
 
-Les éléments suivants restent à réaliser ou à valider :
+Les éléments suivants restent à réaliser ou à approfondir :
 
-- Intégration d'un frontend React.
-- Déploiement sur un fournisseur cloud public.
-- Validation complète du HPA sous charge.
-- Réception effective des alertes par Alertmanager.
-- Consultation des logs directement dans Grafana.
+- Déploiement sur une infrastructure cloud permanente.
+- Validation complète de l'ensemble des environnements.
+- Validation de la recréation complète de l'infrastructure en une seule commande.
+- Mesure du délai de rollback.
+- Validation continue des objectifs de disponibilité, de latence et de taux d'erreurs applicatifs.
+- Consultation visuelle des logs et des tableaux de bord dans l'interface Grafana.
 - Validation de la collecte des logs issus du trafic réel de TaskFlow.
+- Intégration éventuelle d'un frontend React.
+
+Les tests des alertes utilisent des métriques simulées sur des clusters temporaires. Ils ne correspondent pas à des incidents réels de production.
 
 ## Avancement du projet
 
@@ -384,21 +702,34 @@ Les éléments suivants restent à réaliser ou à valider :
 - [x] Configuration des environnements
 - [x] Configuration HTTPS
 - [x] Network Policies et RBAC
-- [x] GitOps avec Argo CD
-- [x] Provisionnement Terraform
+- [x] GitOps avec Argo CD pour staging
+- [x] Provisionnement Terraform sur Kind
 - [x] Configuration initiale Ansible
-- [x] Monitoring avec Prometheus et Grafana
+- [x] Configuration et validation de Metrics Server en CI
+- [x] Validation de la montée en charge automatique du HPA
+- [x] Monitoring avec Prometheus
+- [x] Configuration Grafana
 - [x] Configuration Alertmanager
 - [x] Tests unitaires des règles d'alerte
+- [x] Validation des trois alertes de bout en bout avec métriques simulées
+- [x] Validation de l'envoi des notifications e-mail
 - [x] Centralisation des logs de test avec Loki et Alloy
-- [x] Automatisation de la validation du monitoring
+- [x] Validation de l'intégration Loki dans Grafana via API
+- [x] Inventaire des tableaux de bord Grafana
+- [x] Automatisation des validations techniques
+- [x] Schéma d'architecture
 - [x] Documentation technique README
-- [ ] Validation complète du HPA
-- [ ] Validation de bout en bout des alertes
-- [ ] Consultation des logs dans Grafana
-- [ ] Intégration du frontend
-- [ ] Déploiement cloud public
+- [ ] Déploiement cloud permanent
+- [ ] Validation complète de l'infrastructure et des environnements
 - [ ] Rapport final
+
+## Conclusion
+
+TaskFlow démontre la mise en œuvre d'une chaîne DevSecOps intégrant l'automatisation des tests, la sécurité, la conteneurisation, le déploiement GitOps, l'infrastructure déclarative et l'observabilité.
+
+Les workflows automatisés ont permis de valider la montée en charge horizontale de l'API, la collecte et l'interrogation des logs ainsi que la génération et l'envoi de notifications d'alerte.
+
+L'infrastructure constitue une base reproductible pouvant être adaptée à un futur déploiement cloud permanent.
 
 ## Cadre académique
 
