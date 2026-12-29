@@ -56,7 +56,7 @@ flowchart TB
     TF --> K8S
     ANSIBLE --> K8S
 
-    subgraph K8S["Kubernetes - Kind"]
+    subgraph K8S["Kubernetes - Kind / Azure AKS"]
         TRAEFIK[Traefik / HTTPS]
         STAGING[Staging]
         PROD[Production cible]
@@ -104,7 +104,7 @@ flowchart TB
     ALERT --> EMAIL[Notifications Gmail]
 ```
 
-L'architecture représente les composants implémentés et l'organisation cible du projet. Les validations ont été réalisées sur des clusters Kubernetes Kind locaux et temporaires dans GitHub Actions. Le déploiement sur une infrastructure cloud permanente reste à réaliser.
+L'architecture représente les composants implémentés et l'organisation cible du projet. Les validations ont été réalisées sur des clusters Kubernetes Kind locaux et temporaires dans GitHub Actions. Le déploiement Azure AKS a été validé.
 
 ## Stack technique
 
@@ -367,13 +367,13 @@ La référence de l'image est ensuite mise à jour automatiquement dans la branc
 - Correction automatique des dérives sur staging avec Self-Heal.
 - Compatibilité avec le HPA grâce à la gestion des différences du nombre de réplicas.
 
-La synchronisation GitOps de staging a été validée.
+Staging et prod sont Synced et Healthy.
 
 ### Rollback
 
 Le versionnement des manifests et des images Docker permet de revenir à une version antérieure de l'application en cas de problème.
 
-La mesure du délai de rollback et la validation finale de tous les environnements restent à documenter.
+Rollback validé en dev en 1,868 seconde.
 
 ## Infrastructure as Code
 
@@ -416,7 +416,7 @@ L'exécution initiale d'Ansible a atteint la phase Metrics Server. L'autoscaling
 
 La recréation complète de l'infrastructure en une seule commande reste à valider de bout en bout.
 
-Aucun déploiement sur un fournisseur cloud public n'a encore été validé.
+Azure AKS a été provisionné et validé manuellement.
 
 ## Monitoring et observabilité
 
@@ -595,7 +595,7 @@ L'artifact `monitoring-reports` contient :
 | SonarQube | Intégré |
 | Trivy | Intégré |
 | GHCR | Validé |
-| Kubernetes | Validé sur Kind |
+| Kubernetes | Validé sur Kind et AKS |
 | Argo CD | Staging synchronisé |
 | Terraform | Provisionnement Kind validé |
 | Ansible | Exécution initiale réalisée |
@@ -674,13 +674,9 @@ Docker Desktop n'est pas nécessaire pour exécuter ces validations sur GitHub A
 
 Les éléments suivants restent à réaliser ou à approfondir :
 
-- Déploiement sur une infrastructure cloud permanente.
-- Validation complète de l'ensemble des environnements.
+- Automatisation du provisionnement Azure AKS.
 - Validation de la recréation complète de l'infrastructure en une seule commande.
-- Mesure du délai de rollback.
 - Validation continue des objectifs de disponibilité, de latence et de taux d'erreurs applicatifs.
-- Consultation visuelle des logs et des tableaux de bord dans l'interface Grafana.
-- Validation de la collecte des logs issus du trafic réel de TaskFlow.
 - Intégration éventuelle d'un frontend React.
 
 Les tests des alertes utilisent des métriques simulées sur des clusters temporaires. Ils ne correspondent pas à des incidents réels de production.
@@ -719,8 +715,8 @@ Les tests des alertes utilisent des métriques simulées sur des clusters tempor
 - [x] Automatisation des validations techniques
 - [x] Schéma d'architecture
 - [x] Documentation technique README
-- [ ] Déploiement cloud permanent
-- [ ] Validation complète de l'infrastructure et des environnements
+- [x] Déploiement Azure AKS
+- [x] Validation fonctionnelle des trois environnements
 - [ ] Rapport final
 
 ## Conclusion
@@ -729,7 +725,7 @@ TaskFlow démontre la mise en œuvre d'une chaîne DevSecOps intégrant l'automa
 
 Les workflows automatisés ont permis de valider la montée en charge horizontale de l'API, la collecte et l'interrogation des logs ainsi que la génération et l'envoi de notifications d'alerte.
 
-L'infrastructure constitue une base reproductible pouvant être adaptée à un futur déploiement cloud permanent.
+Le projet est déployé et testé sur Azure AKS.
 
 ## Cadre académique
 
@@ -738,3 +734,15 @@ L'infrastructure constitue une base reproductible pouvant être adaptée à un f
 - Formateur : Said WAHID
 - Année universitaire : 2026-2027
 - Type : Projet individuel
+
+## Résultats Azure AKS - 29 décembre 2026
+
+- Cluster : taskflow-aks, Belgium Central.
+- Environnements : dev, staging, prod opérationnels.
+- HPA : passage de 1 à 3 réplicas en staging.
+- Rollback dev : 1,868 seconde.
+- Latence Traefik : staging 3,48 ms, prod 2,96 ms.
+- Taux d'erreurs HTTP : 0 % pendant le test.
+- Logs Loki : trois environnements validés.
+- PodMonitor : k8s/monitoring/traefik-podmonitor.yaml.
+- Limites : AKS manuel, mononœud, SMTP validé en CI uniquement.
