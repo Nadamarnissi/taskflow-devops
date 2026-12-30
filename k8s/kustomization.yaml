@@ -6,4 +6,4 @@ resources:
 
 images:
   - name: ghcr.io/nadamarnissi/taskflow-devops
-    newTag: e3e562e4695ef367d2cb8cf8fe9d5b97cd1fc7a9
+    newTag: 49028ade74bd037a80578b06a7a51a20c319450d
