@@ -1,0 +1,100 @@
+name: IaC Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/iac.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  iac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.3'
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install Ansible
+        run: pip install ansible-core==2.22.1
+
+      - name: Prepare Terraform backend
+        run: |
+          kind create cluster --name taskflow --wait 180s
+          kubectl --context kind-taskflow create namespace terraform-state
+
+      - name: Recreate infrastructure
+        env:
+          TF_IN_AUTOMATION: 'true'
+          TF_CLI_ARGS_apply: '-auto-approve -input=false'
+        run: bash infra/bootstrap.sh
+
+      - name: Validate Terraform
+        run: |
+          mkdir -p reports
+          terraform -chdir=infra/terraform validate
+          terraform -chdir=infra/terraform state list | tee reports/state.txt
+          terraform -chdir=infra/terraform plan -detailed-exitcode -no-color | tee reports/plan.txt
+
+      - name: Validate Kubernetes and GitOps
+        run: |
+          export KUBECONFIG="$PWD/infra/terraform/.kubeconfig"
+
+          kubectl -n dev rollout status deployment/taskflow-api --timeout=300s
+
+          wait_app() {
+            for i in $(seq 1 60); do
+              STATUS=$(kubectl -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status}')
+              echo "$1: $STATUS"
+              [ "$STATUS" = "Synced/Healthy" ] && return 0
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_app taskflow-staging
+
+          kubectl -n argocd patch application taskflow-prod \
+            --type merge \
+            -p '{"operation":{"sync":{"prune":false}}}'
+
+          wait_app taskflow-prod
+
+          for ns in dev staging prod; do
+            kubectl -n "$ns" rollout status deployment/taskflow-api --timeout=180s
+            kubectl -n "$ns" exec deployment/taskflow-api -- python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/tasks/",timeout=10).status)' | tee "reports/api-$ns.txt"
+          done
+
+      - name: Collect evidence
+        if: always()
+        run: |
+          mkdir -p reports
+          export KUBECONFIG="$PWD/infra/terraform/.kubeconfig"
+          kubectl get nodes > reports/nodes.txt || true
+          kubectl get pods -A > reports/pods.txt || true
+          kubectl get hpa -A > reports/hpa.txt || true
+          kubectl -n argocd get applications > reports/argocd.txt || true
+          helm list -A > reports/helm.txt || true
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: iac-reports
+          path: reports/
