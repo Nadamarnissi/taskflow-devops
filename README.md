@@ -412,9 +412,9 @@ Le playbook est disponible dans :
 
 `infra/ansible/bootstrap.yaml`
 
-L'exécution initiale d'Ansible a atteint la phase Metrics Server. L'autoscaling a ensuite été validé séparément dans GitHub Actions.
+L'exécution complète d'Ansible a été validée sur un cluster Kind neuf via GitHub Actions.
 
-La recréation complète de l'infrastructure en une seule commande reste à valider de bout en bout.
+La recréation de l'infrastructure Kind avec infra/bootstrap.sh, après préparation du backend Terraform, a été validée de bout en bout.
 
 Azure AKS a été provisionné et validé manuellement.
 
@@ -598,7 +598,7 @@ L'artifact `monitoring-reports` contient :
 | Kubernetes | Validé sur Kind et AKS |
 | Argo CD | Staging synchronisé |
 | Terraform | Provisionnement Kind validé |
-| Ansible | Exécution initiale réalisée |
+| Ansible | Configuration complète validée en CI |
 | Autoscaling HPA | Passage de 1 à 3 réplicas validé |
 | Prometheus | Validé |
 | Grafana | Intégration validée via API |
@@ -675,7 +675,6 @@ Docker Desktop n'est pas nécessaire pour exécuter ces validations sur GitHub A
 Les éléments suivants restent à réaliser ou à approfondir :
 
 - Automatisation du provisionnement Azure AKS.
-- Validation de la recréation complète de l'infrastructure en une seule commande.
 - Validation continue des objectifs de disponibilité, de latence et de taux d'erreurs applicatifs.
 - Intégration éventuelle d'un frontend React.
 
@@ -700,7 +699,8 @@ Les tests des alertes utilisent des métriques simulées sur des clusters tempor
 - [x] Network Policies et RBAC
 - [x] GitOps avec Argo CD pour staging
 - [x] Provisionnement Terraform sur Kind
-- [x] Configuration initiale Ansible
+- [x] Configuration complète Ansible
+- [x] Recréation automatisée de l'infrastructure Kind en CI
 - [x] Configuration et validation de Metrics Server en CI
 - [x] Validation de la montée en charge automatique du HPA
 - [x] Monitoring avec Prometheus
@@ -746,3 +746,17 @@ Le projet est déployé et testé sur Azure AKS.
 - Logs Loki : trois environnements validés.
 - PodMonitor : k8s/monitoring/traefik-podmonitor.yaml.
 - Limites : AKS manuel, mononœud, SMTP validé en CI uniquement.
+
+
+## Validation Infrastructure as Code
+
+- Workflow : IaC Validation #1.
+- Statut : Success.
+- Durée : 3 min 49 s.
+- Terraform : aucune dérive détectée.
+- Ansible : configuration complète réussie.
+- API : HTTP 200 dans dev, staging et prod.
+- Argo CD : Synced et Healthy.
+- Artifact : iac-reports.
+- Runner distant GitHub Actions, sans Docker local.
+- Provisionnement Azure AKS : manuel.
